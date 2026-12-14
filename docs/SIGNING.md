@@ -74,11 +74,32 @@ Or use the web UI: Settings → Environments → g2d-signing → Add secret.
 | `G2D_VERSION_CODE_OFFSET` | no | Defaults to `1000` |
 | `G2D_AUTO_PUBLISH` | no | Leave **unset**. `true` enables build+publish on every push to the trusted branch. |
 
+The fingerprint is public, so it is a variable, not a secret:
+
+```sh
+gh variable set G2D_EXPECTED_CERT_SHA256 --repo <owner>/<repo> --body '<SHA256 value from step 2>'
+```
+
 ## 6. Store the keystore safely and delete local copies
 
 Keep `g2d-demo-test.jks` and its password in a password manager or encrypted
 backup. Delete any `.base64` copies. If the keystore is lost, future builds
 cannot update installed copies; the demo must be uninstalled and reinstalled.
+
+## 7. First verification run (no publishing)
+
+Actions → **Android release** → **Run workflow** → branch `main`, leave
+**publish** unchecked → **Run workflow**. Or:
+
+```sh
+gh workflow run android-release.yml --repo <owner>/<repo> --ref main -f publish=false
+gh run watch --repo <owner>/<repo>
+```
+
+Signing counts as verified only when the step "Verify package, commit and
+signing certificate" passes. Download the `g2d-demo-android` artifact to see
+the APK and `g2d-release.json`. To publish later, run again with **publish**
+checked (`-f publish=true`).
 
 ## Rotating or revoking
 

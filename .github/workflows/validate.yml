@@ -62,3 +62,17 @@ jobs:
 
       - name: Build debug APK (compile check only, not published)
         run: flutter build apk --debug
+
+      - name: Release build without keystore must be refused
+        run: |
+          set +e
+          flutter build apk --release > "$RUNNER_TEMP/release.log" 2>&1
+          status=$?
+          set -e
+          tail -n 25 "$RUNNER_TEMP/release.log"
+          if [[ $status -eq 0 ]]; then
+            echo "::error::Release build succeeded without the persistent keystore."; exit 1
+          fi
+          grep -q 'G2D_KEYSTORE_PATH is not set' "$RUNNER_TEMP/release.log" \
+            || { echo "::error::Release build failed for an unexpected reason."; exit 1; }
+          echo "Release build correctly refused without signing credentials."

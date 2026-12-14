@@ -47,12 +47,27 @@ android {
         release {
             signingConfig = when {
                 g2dKeystorePath != null -> signingConfigs.getByName("g2dRelease")
-                // Never fall back to a throwaway debug key in CI.
-                isCi -> throw GradleException(
-                    "G2D_KEYSTORE_PATH is not set: refusing to build an unsigned or debug-signed release in CI.",
-                )
+                // In CI, never fall back to a throwaway debug key. The release
+                // tasks are blocked below; debug builds stay possible.
+                isCi -> null
                 // Local convenience only: `flutter run --release` on a developer machine.
                 else -> signingConfigs.getByName("debug")
+            }
+        }
+    }
+}
+
+// Fail any CI release packaging task that would run without the persistent
+// keystore. Checked when the task runs, so debug builds are unaffected.
+if (isCi && g2dKeystorePath == null) {
+    tasks.configureEach {
+        val isReleasePackaging = name.endsWith("Release") &&
+            (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package"))
+        if (isReleasePackaging) {
+            doFirst {
+                throw GradleException(
+                    "G2D_KEYSTORE_PATH is not set: refusing to build an unsigned or debug-signed release in CI.",
+                )
             }
         }
     }
