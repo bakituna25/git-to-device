@@ -5,22 +5,33 @@ never counted as passed.
 
 ## Current milestone: M00 — Git-to-Device proof of concept
 
-**Status: PARTIAL** (2026-12-14). Code, CI and documentation are in place and
-local checks pass. CI, signing and the physical device test have not run
-because no GitHub repository exists for the project yet and no signing
-credentials are configured.
+**Status: PARTIAL** (updated 2026-12-14, M00.1). Source is on GitHub and
+the untrusted validation workflow passes on GitHub-hosted runners, including
+an Android debug APK build. The signed release build and the physical device
+test have not run because signing credentials are not configured yet.
 
-### Environment used
+### Repository
 
-- Cloud Linux container, no Android SDK (`dl.google.com` blocked by the
-  network policy), no physical device.
-- Flutter 3.50.3 stable (Dart 3.14.3), downloaded from Google's release
-  bucket; archive SHA-256 verified against `releases_linux.json`.
-- OpenJDK 21.0.13 (system); CI is configured for Temurin 17.
-- No GitHub repository for G2D in the owner's account; work is a local Git
-  repository only. Nothing was pushed or published.
+- Remote: https://github.com/bakituna25/git-to-device (public, license
+  detected by GitHub as MIT).
+- Pushed `main` with commits `9209d34`, `4c475d8`, `9fd0b24` (and this
+  PROGRESS update). No releases or APKs published.
+- Pre-push review: no keystores, key files, `.env`, `local.properties`,
+  tokens, private keys or personal paths/emails in tracked files or history.
+  Commit author uses the GitHub noreply address.
 
-### Verified locally (2026-12-14)
+### Verified on GitHub Actions
+
+| Run | Commit | Result |
+| --- | --- | --- |
+| [Validate #49255123719](https://github.com/bakituna25/git-to-device/actions/runs/49255123719) | `4c475d8` | FAILED at "Build debug APK": the release signing guard threw during Gradle configuration and blocked debug builds too. Fixed in `9fd0b24`. |
+| [Validate #49255974711](https://github.com/bakituna25/git-to-device/actions/runs/49255974711) | `9fd0b24` | PASSED (6 min): CI script tests, pinned Flutter install with SHA-256 check, format, analyze, tests, `flutter build apk --debug` (built `app-debug.apk`), and a release build without the keystore was refused with the expected error. |
+| Android release (push events) | `4c475d8`, `9fd0b24` | SKIPPED by design: `G2D_AUTO_PUBLISH` is unset. |
+
+Both workflows are listed as active on GitHub. Runner used: `ubuntu-24.04`
+(standard GitHub-hosted, free for public repositories).
+
+### Verified locally (2026-12-14, M00)
 
 | Command (working directory) | Exit | Result |
 | --- | --- | --- |
@@ -31,25 +42,23 @@ credentials are configured.
 | `python3 -m unittest discover scripts/ci/tests` (root) | 0 | 4/4 passed (incl. JSON Schema validation) |
 | `actionlint` 1.7.12 (root) | 0 | No findings |
 | `shellcheck scripts/ci/*.sh` (root) | 0 | No findings |
-| `verify-apk.sh` against stub `aapt2`/`apksigner` (ad hoc, not committed) | 0 / 1 | Accepts matching APK data; rejects wrong certificate, commit, versionCode and missing expected certificate |
+| `verify-apk.sh` against stub `aapt2`/`apksigner` (ad hoc, not committed) | 0 / 1 | Accepts matching data; rejects wrong certificate, commit, versionCode and missing expected certificate |
 
 ### Not run / unverified
 
 | Check | Status | Reason |
 | --- | --- | --- |
-| Android release APK compiles | NOT RUN | No Android SDK in the container |
-| CI workflows on GitHub | NOT RUN | No repository; no push authorized |
-| Signed APK with persistent key | NOT RUN | Signing secrets not configured |
-| APK ↔ commit correspondence (aapt2) | NOT RUN | Needs CI run |
-| Two consecutive builds: same signer, increasing versionCode | NOT RUN | Needs two CI runs |
-| Release manifest accuracy on a real APK | NOT RUN | Needs CI run |
+| Signed release APK with persistent key | NOT RUN | Signing secrets not configured |
+| APK ↔ commit correspondence on a real APK (aapt2) | NOT RUN | Needs signed release run |
+| `verify-apk.sh` against real build-tools output | NOT RUN | Needs signed release run |
+| Two consecutive builds: same signer, increasing versionCode | NOT RUN | Needs two signed runs |
+| Release manifest accuracy on a real APK | NOT RUN | Needs signed release run |
 | Physical device update without a computer | **PENDING** | No physical device available to this session |
 | Data preservation across update | **PENDING** | Depends on device test |
 
 ### Cost
 
-Actual additional expenses: $0. No paid services, runners or APIs were used
-or configured.
+Actual additional expenses: $0. Public repository on standard runners only.
 
 ## Next milestone
 
