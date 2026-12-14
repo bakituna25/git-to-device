@@ -4,8 +4,9 @@
    not reach `dl.google.com`, so no Android SDK was available and
    `flutter build apk` was never run there. The Gradle signing and manifest
    changes are verified only by the first CI run.
-2. **CI workflows not executed yet.** No repository exists on GitHub for this
-   project; nothing was pushed. Workflows passed `actionlint` only.
+2. **Signed release workflow not executed yet.** It needs the signing
+   secrets from [SIGNING.md](SIGNING.md). See [PROGRESS.md](../PROGRESS.md)
+   for the current CI state.
 3. **`verify-apk.sh` tested only against stub `aapt2`/`apksigner` output.**
    Real tool output formats are confirmed only in CI.
 4. **Dart snapshot commit check is a warning, not a failure.** The AOT

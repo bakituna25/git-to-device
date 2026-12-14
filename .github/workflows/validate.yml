@@ -1,9 +1,12 @@
-# Untrusted validation for pull requests (including forks).
+# Validation for pull requests (including forks) and pushes to main.
 # Read-only token, no secrets, no signing, no publishing.
 name: Validate
 
 on:
   pull_request:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
