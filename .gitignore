@@ -1,0 +1,24 @@
+# OS / editors
+.DS_Store
+*.swp
+.idea/
+*.iml
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# Build output
+dist/
+
+# Signing material: never commit keystores, passwords or key properties.
+*.jks
+*.keystore
+*.p12
+*.pem
+key.properties
+*.keystore.base64
+*.jks.base64
+.env
+.env.*

@@ -1,0 +1,61 @@
+# Untrusted validation for pull requests (including forks).
+# Read-only token, no secrets, no signing, no publishing.
+name: Validate
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+  FLUTTER_SHA256: "2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce"
+  JAVA_VERSION: "17"
+
+jobs:
+  flutter-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: examples/flutter-demo
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Test CI scripts
+        working-directory: .
+        run: python3 -m unittest discover -v scripts/ci/tests
+
+      - name: Install Flutter (pinned, checksum verified)
+        working-directory: .
+        run: scripts/ci/install-flutter.sh "$FLUTTER_VERSION" "$FLUTTER_SHA256"
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Build debug APK (compile check only, not published)
+        run: flutter build apk --debug

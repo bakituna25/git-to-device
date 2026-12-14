@@ -1,0 +1,265 @@
+# Trusted signed build and (optionally) public demo release.
+#
+# - Runs only on the trusted branch (repository variable G2D_TRUSTED_BRANCH,
+#   default "main"). Pull request code never reaches this workflow.
+# - Manual trigger by default. A push trigger exists but does nothing unless
+#   the repository owner sets the repository variable G2D_AUTO_PUBLISH=true.
+# - Signing secrets live in the "g2d-signing" environment; publishing uses the
+#   "g2d-release" environment. Restrict both to the trusted branch and add
+#   required reviewers in Settings > Environments.
+# - Publishing happens only when explicitly requested (input "publish") and
+#   only if the commit is still the head of the branch and its versionCode is
+#   higher than the current latest release.
+name: Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a public GitHub Release after a successful, verified build"
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+concurrency:
+  # A newer run on the same branch cancels an older in-progress run, so a
+  # superseded build cannot finish after its replacement.
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+  FLUTTER_SHA256: "2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce"
+  JAVA_VERSION: "17"
+  APPLICATION_ID: dev.g2d.demo
+  APP_DIR: examples/flutter-demo
+
+jobs:
+  build:
+    name: Build, sign and verify
+    if: >-
+      github.ref == format('refs/heads/{0}', vars.G2D_TRUSTED_BRANCH || 'main') &&
+      (github.event_name == 'workflow_dispatch' || vars.G2D_AUTO_PUBLISH == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: g2d-signing
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - name: Check out the exact triggering commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Confirm checked-out revision
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::Checked out $head but the run is for $GITHUB_SHA"; exit 1
+          fi
+          echo "Building $head"
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Install Flutter (pinned, checksum verified)
+        run: scripts/ci/install-flutter.sh "$FLUTTER_VERSION" "$FLUTTER_SHA256"
+
+      - name: Compute version
+        id: version
+        env:
+          OFFSET: ${{ vars.G2D_VERSION_CODE_OFFSET || '1000' }}
+        run: |
+          # versionCode = offset + run_number. run_number only increases for
+          # this workflow; re-running a run keeps its number (same commit).
+          vc=$(( OFFSET + GITHUB_RUN_NUMBER ))
+          if (( vc < 1 || vc > 2100000000 )); then echo "::error::invalid versionCode $vc"; exit 1; fi
+          base="$(sed -nE 's/^version:[[:space:]]*([0-9]+)\.([0-9]+)\.[0-9]+.*/\1.\2/p' "$APP_DIR/pubspec.yaml")"
+          [[ -n "$base" ]] || { echo "::error::cannot read major.minor from pubspec.yaml"; exit 1; }
+          vn="${base}.${vc}"
+          {
+            echo "version_code=$vc"
+            echo "version_name=$vn"
+            echo "tag=v$vn"
+            echo "commit=$GITHUB_SHA"
+            echo "short=${GITHUB_SHA:0:7}"
+          } >> "$GITHUB_OUTPUT"
+          echo "versionName=$vn versionCode=$vc"
+
+      - name: Install dependencies
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter analyze
+
+      - name: Test
+        working-directory: ${{ env.APP_DIR }}
+        run: flutter test
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.G2D_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo "::error::Secret G2D_ANDROID_KEYSTORE_BASE64 is not configured in environment g2d-signing."; exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/g2d-release.jks"
+
+      - name: Build signed release APK
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          G2D_KEYSTORE_PATH: ${{ runner.temp }}/g2d-release.jks
+          G2D_KEYSTORE_PASSWORD: ${{ secrets.G2D_ANDROID_KEYSTORE_PASSWORD }}
+          G2D_KEY_ALIAS: ${{ secrets.G2D_ANDROID_KEY_ALIAS }}
+          G2D_KEY_PASSWORD: ${{ secrets.G2D_ANDROID_KEY_PASSWORD }}
+          G2D_COMMIT_SHA: ${{ steps.version.outputs.commit }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          for v in G2D_KEYSTORE_PASSWORD G2D_KEY_ALIAS G2D_KEY_PASSWORD; do
+            [[ -n "${!v}" ]] || { echo "::error::Signing secret for $v is not configured."; exit 1; }
+          done
+          start=$(date +%s)
+          flutter build apk --release \
+            --build-name="$VERSION_NAME" \
+            --build-number="$VERSION_CODE" \
+            --dart-define=G2D_COMMIT_SHA="$G2D_COMMIT_SHA"
+          echo "APK build took $(( $(date +%s) - start ))s"
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/g2d-release.jks"
+
+      - name: Verify package, commit and signing certificate
+        id: verify
+        env:
+          EXPECTED_CERT: ${{ vars.G2D_EXPECTED_CERT_SHA256 }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          apk="$APP_DIR/build/app/outputs/flutter-apk/app-release.apk"
+          cert="$(scripts/ci/verify-apk.sh "$apk" "$APPLICATION_ID" "$VERSION_CODE" "$VERSION_NAME" "$GITHUB_SHA" "$EXPECTED_CERT" | tail -n 1)"
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
+
+      - name: Package artifact and release manifest
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          SHORT: ${{ steps.version.outputs.short }}
+          CERT: ${{ steps.verify.outputs.cert }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          name="g2d-demo-${VERSION_NAME}-${SHORT}.apk"
+          cp "$APP_DIR/build/app/outputs/flutter-apk/app-release.apk" "dist/$name"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          python3 scripts/ci/make-release-manifest.py \
+            --artifact "dist/$name" \
+            --artifact-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}" \
+            --repository "$GITHUB_REPOSITORY" \
+            --branch "$BRANCH" \
+            --commit-sha "$GITHUB_SHA" \
+            --application-id "$APPLICATION_ID" \
+            --version-name "$VERSION_NAME" \
+            --version-code "$VERSION_CODE" \
+            --signing-cert-sha256 "$CERT" \
+            --output dist/g2d-release.json
+          cat dist/g2d-release.json
+          {
+            echo "### Verified build"
+            echo '```json'
+            cat dist/g2d-release.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: g2d-demo-android
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish demo release
+    needs: build
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.publish) ||
+      (github.event_name == 'push' && vars.G2D_AUTO_PUBLISH == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: g2d-release
+    permissions:
+      contents: write
+    concurrency:
+      group: g2d-publish
+      cancel-in-progress: false
+    steps:
+      # No checkout: repository code never runs with the write token.
+      - name: Download verified build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: g2d-demo-android
+          path: dist
+
+      - name: Refuse stale or superseded builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" --jq .commit.sha)"
+          if [[ "$head" != "$COMMIT" ]]; then
+            echo "::error::Branch $BRANCH moved to $head; build of $COMMIT is superseded and will not be published."; exit 1
+          fi
+          latest_tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
+          if [[ -n "$latest_tag" ]]; then
+            mkdir -p "$RUNNER_TEMP/latest"
+            if gh release download "$latest_tag" --repo "$GITHUB_REPOSITORY" --pattern g2d-release.json --dir "$RUNNER_TEMP/latest"; then
+              latest_vc="$(jq -r .versionCode "$RUNNER_TEMP/latest/g2d-release.json")"
+              if (( VERSION_CODE <= latest_vc )); then
+                echo "::error::versionCode $VERSION_CODE is not newer than latest release $latest_tag ($latest_vc)."; exit 1
+              fi
+            fi
+          fi
+          echo "Commit is branch head and versionCode $VERSION_CODE is newest."
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          {
+            echo "Demo build of \`$COMMIT\` (native-build, full APK; not an OTA patch)."
+            echo
+            echo "The SHA-256 below detects corrupted downloads. It is not proof of authenticity;"
+            echo "Android verifies authenticity of updates through the APK signing certificate."
+            echo
+            echo '```json'
+            cat dist/g2d-release.json
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" dist/*.apk dist/*.sha256 dist/g2d-release.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$COMMIT" \
+            --title "G2D demo $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "G2D release manifest, schema version 1",
+  "description": "Describes one built artifact. A checksum detects corruption; it does not prove authenticity.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "repository", "branch", "commitSha", "platform", "framework",
+    "applicationId", "versionName", "versionCode", "buildTimestamp", "artifactUrl",
+    "artifactSize", "artifactSha256", "signingCertificateSha256", "updateType"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "branch": { "type": "string", "minLength": 1 },
+    "commitSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "platform": { "enum": ["android"] },
+    "framework": { "enum": ["flutter"] },
+    "applicationId": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$" },
+    "versionName": { "type": "string", "minLength": 1 },
+    "versionCode": { "type": "integer", "minimum": 1, "maximum": 2100000000 },
+    "buildTimestamp": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "artifactUrl": { "type": "string", "pattern": "^https://" },
+    "artifactSize": { "type": "integer", "minimum": 1 },
+    "artifactSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signingCertificateSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "updateType": {
+      "description": "M00 supports only native-build (a complete APK). OTA patch types are future work.",
+      "enum": ["native-build"]
+    }
+  }
+}
